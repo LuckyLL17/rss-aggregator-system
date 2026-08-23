@@ -12,13 +12,19 @@ import (
 
 // ConfigHandler 用户配置 HTTP 接口。
 type ConfigHandler struct {
-	cfg   *service.ConfigService
-	email *service.EmailService
+	cfg       *service.ConfigService
+	email     *service.EmailService
+	scheduler ScheduleReloader
+}
+
+// ScheduleReloader 在配置保存后替换后台邮件计划。
+type ScheduleReloader interface {
+	ReloadFromConfig() error
 }
 
 // NewConfigHandler 构造 handler。
-func NewConfigHandler(cfg *service.ConfigService, email *service.EmailService) *ConfigHandler {
-	return &ConfigHandler{cfg: cfg, email: email}
+func NewConfigHandler(cfg *service.ConfigService, email *service.EmailService, scheduler ScheduleReloader) *ConfigHandler {
+	return &ConfigHandler{cfg: cfg, email: email, scheduler: scheduler}
 }
 
 // GetConfig 返回当前用户配置。
@@ -59,10 +65,26 @@ func (h *ConfigHandler) UpdateSchedule(c *gin.Context) {
 		badRequest(c, "请求体非法: "+err.Error())
 		return
 	}
+	previous, err := h.cfg.Get()
+	if err != nil {
+		internal(c, err.Error())
+		return
+	}
+	previousCopy := *previous
 	cfg, err := h.cfg.UpdateSchedule(body.Schedule, body.DigestMode, body.TimeWindowH)
 	if err != nil {
 		unprocessable(c, err.Error())
 		return
+	}
+	if h.scheduler != nil {
+		if err := h.scheduler.ReloadFromConfig(); err != nil {
+			if rollbackErr := h.cfg.RestoreSchedule(&previousCopy); rollbackErr != nil {
+				internal(c, "邮件调度重载失败且配置回滚失败: "+rollbackErr.Error())
+				return
+			}
+			internal(c, "邮件调度重载失败: "+err.Error())
+			return
+		}
 	}
 	c.JSON(http.StatusOK, cfg)
 }
@@ -102,7 +124,7 @@ func (h *ConfigHandler) TriggerPush(c *gin.Context) {
 		"success":       result.Success,
 		"recipients":    result.Recipients,
 		"article_count": result.ArticleCount,
-		"subject":      result.Subject,
+		"subject":       result.Subject,
 		"error":         result.Error,
 	})
 }

@@ -46,6 +46,7 @@ func (s *ConfigService) UpdateEmailConfig(recipients []string) (*model.UserConfi
 // UpdateSchedule 更新推送频率。
 // schedule 必须为合法 cron 表达式；mode 取值 digest|full|titles。
 func (s *ConfigService) UpdateSchedule(schedule, mode string, windowHours int) (*model.UserConfig, error) {
+	schedule = strings.TrimSpace(schedule)
 	if err := validateSchedule(schedule); err != nil {
 		return nil, err
 	}
@@ -67,6 +68,14 @@ func (s *ConfigService) UpdateSchedule(schedule, mode string, windowHours int) (
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// RestoreSchedule 恢复已经持久化的调度字段，用于调度器拒绝新计划后的回滚。
+func (s *ConfigService) RestoreSchedule(previous *model.UserConfig) error {
+	if previous == nil {
+		return errors.New("缺少原调度配置")
+	}
+	return s.cfgRepo.Update(previous)
 }
 
 // ListPushLogs 列出最近推送日志。

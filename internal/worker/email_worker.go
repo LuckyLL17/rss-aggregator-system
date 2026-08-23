@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -19,6 +20,7 @@ type EmailWorker struct {
 	cron    *cron.Cron
 	sched   string
 	entryID cron.EntryID
+	mu      sync.Mutex
 }
 
 // NewEmailWorker 构造邮件任务。schedule 为默认 cron 表达式，后续从配置覆盖。
@@ -37,13 +39,14 @@ func (w *EmailWorker) Start() error {
 	if err != nil {
 		return fmt.Errorf("加载邮件配置失败: %w", err)
 	}
-	w.sched = sched
-
-	id, err := w.cron.AddFunc(w.sched, func() { w.runOnce(mode, window) })
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	id, err := w.cron.AddFunc(sched, func() { w.runOnce(mode, window) })
 	if err != nil {
 		return fmt.Errorf("注册邮件任务失败: %w", err)
 	}
 	w.entryID = id
+	w.sched = sched
 	w.cron.Start()
 
 	logger.L.Info("邮件任务已启动",
@@ -69,16 +72,18 @@ func (w *EmailWorker) ReloadFromConfig() error {
 	if err != nil {
 		return err
 	}
-	if sched == w.sched {
-		return nil
-	}
-	w.cron.Remove(w.entryID)
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	id, err := w.cron.AddFunc(sched, func() { w.runOnce(mode, window) })
 	if err != nil {
 		return fmt.Errorf("重置邮件任务失败: %w", err)
 	}
+	previous := w.entryID
 	w.entryID = id
 	w.sched = sched
+	if previous != 0 {
+		w.cron.Remove(previous)
+	}
 	logger.L.Info("邮件任务已重载", zap.String("schedule", sched))
 	return nil
 }

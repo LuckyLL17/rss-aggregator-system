@@ -157,6 +157,11 @@ func (r *ArticleRepository) MarkAllRead(feedID string) error {
 	return q.Update("read", true).Error
 }
 
+// DeleteByFeed 删除订阅源关联文章，防止已删除订阅源继续出现在文章入口中。
+func (r *ArticleRepository) DeleteByFeed(feedID string) error {
+	return r.db.Where("feed_id = ?", feedID).Delete(&model.Article{}).Error
+}
+
 // MarkPushed 根据文章 ID 集合批量标记为已推送。
 func (r *ArticleRepository) MarkPushed(ids []string) error {
 	if len(ids) == 0 {

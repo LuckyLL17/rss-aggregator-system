@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"rss-aggregator/internal/model"
@@ -68,7 +69,10 @@ func (s *FeedService) AddFeed(ctx context.Context, in AddFeedInput) (*model.Feed
 	}
 
 	if err := s.feeds.Create(feed); err != nil {
-		return nil, err
+		if errors.Is(err, repository.ErrDuplicate) {
+			return nil, repository.ErrDuplicate
+		}
+		return nil, fmt.Errorf("保存订阅源失败: %w", err)
 	}
 	return feed, nil
 }
@@ -120,6 +124,9 @@ func (s *FeedService) DeleteFeed(id string) error {
 	if _, err := s.feeds.FindByID(id); err != nil {
 		return err
 	}
+	if err := s.arts.DeleteByFeed(id); err != nil {
+		return fmt.Errorf("删除订阅源文章失败: %w", err)
+	}
 	return s.feeds.Delete(id)
 }
 
@@ -130,12 +137,12 @@ func (s *FeedService) SetEnabled(id string, enabled bool) error {
 
 // HealthStatus 表示订阅源当前健康状态。
 type HealthStatus struct {
-	FeedID    string
-	Healthy   bool
-	FinalURL  string
-	Status    int
-	Message   string
-	Changed   bool // 是否发生了 URL 跳转
+	FeedID   string
+	Healthy  bool
+	FinalURL string
+	Status   int
+	Message  string
+	Changed  bool // 是否发生了 URL 跳转
 }
 
 // CheckHealth 执行单次健康检查并写入历史。

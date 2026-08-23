@@ -86,18 +86,6 @@ func main() {
 	emailSvc := service.NewEmailService(cfgRepo, feedRepo, artRepo, mailSender)
 	cfgSvc := service.NewConfigService(cfgRepo)
 
-	// Handler 层
-	feedHandler := handler.NewFeedHandler(feedSvc, fetchSvc)
-	artHandler := handler.NewArticleHandler(artSvc, feedSvc)
-	cfgHandler := handler.NewConfigHandler(cfgSvc, emailSvc)
-
-	// HTTP 路由
-	router := api.NewRouter(api.Deps{
-		Feed:    feedHandler,
-		Article: artHandler,
-		Config:  cfgHandler,
-	})
-
 	// 后台任务
 	fetchInterval := cronFromInterval(cfg.Fetch.Interval, "30m")
 	healthInterval := cronFromInterval(cfg.Health.Interval, "6h")
@@ -105,6 +93,18 @@ func main() {
 	fetchWorker := worker.NewFetchWorker(fetchSvc, feedSvc, fetchInterval)
 	healthWorker := worker.NewHealthWorker(fetchWorker, healthInterval)
 	emailWorker := worker.NewEmailWorker(emailSvc, cfgSvc, cfg.Email.Schedule)
+
+	// Handler 层
+	feedHandler := handler.NewFeedHandler(feedSvc, fetchSvc)
+	artHandler := handler.NewArticleHandler(artSvc, feedSvc)
+	cfgHandler := handler.NewConfigHandler(cfgSvc, emailSvc, emailWorker)
+
+	// HTTP 路由
+	router := api.NewRouter(api.Deps{
+		Feed:    feedHandler,
+		Article: artHandler,
+		Config:  cfgHandler,
+	})
 
 	if err := fetchWorker.Start(); err != nil {
 		logger.L.Fatal("启动抓取任务失败", zap.Error(err))

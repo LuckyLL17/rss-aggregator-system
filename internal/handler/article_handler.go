@@ -82,7 +82,14 @@ func (h *ArticleHandler) MarkRead(c *gin.Context) {
 // MarkAllRead 全部标记已读，可选 feed_id。
 func (h *ArticleHandler) MarkAllRead(c *gin.Context) {
 	var req dto.MarkReadRequest
-	_ = c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		badRequest(c, "请求体非法: "+err.Error())
+		return
+	}
+	if err := req.Validate(); err != nil {
+		badRequest(c, err.Error())
+		return
+	}
 	if err := h.svc.MarkAllRead(req.FeedID); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			notFound(c, "订阅源不存在")

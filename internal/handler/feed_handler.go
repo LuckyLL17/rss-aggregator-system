@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"rss-aggregator/api/dto"
 	"rss-aggregator/internal/repository"
@@ -14,8 +15,8 @@ import (
 
 // FeedHandler 订阅源 HTTP 接口。
 type FeedHandler struct {
-	svc    *service.FeedService
-	fetch  *service.FetchService
+	svc   *service.FeedService
+	fetch *service.FetchService
 }
 
 // NewFeedHandler 构造 handler。
@@ -39,6 +40,10 @@ func (h *FeedHandler) Add(c *gin.Context) {
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrDuplicate) {
+			conflict(c, "订阅源已存在")
+			return
+		}
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			conflict(c, "订阅源已存在")
 			return
 		}

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,7 +21,13 @@ func NewFeedRepository(db *gorm.DB) *FeedRepository {
 
 // Create 插入一个新的订阅源。
 func (r *FeedRepository) Create(feed *model.Feed) error {
-	return r.db.Create(feed).Error
+	if err := r.db.Create(feed).Error; err != nil {
+		if isDuplicateKeyErr(err) {
+			return ErrDuplicate
+		}
+		return fmt.Errorf("创建订阅源失败: %w", err)
+	}
+	return nil
 }
 
 // FindByID 根据主键获取订阅源。

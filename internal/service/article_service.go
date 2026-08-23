@@ -88,6 +88,7 @@ func (s *ArticleService) MarkRead(id string) error {
 
 // MarkAllRead 批量标记已读。feedID 为空表示全部。
 func (s *ArticleService) MarkAllRead(feedID string) error {
+	feedID = strings.TrimSpace(feedID)
 	if feedID != "" {
 		if _, err := s.feeds.FindByID(feedID); err != nil {
 			return err
