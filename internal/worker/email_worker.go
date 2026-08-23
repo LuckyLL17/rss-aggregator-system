@@ -75,15 +75,15 @@ func (w *EmailWorker) ReloadFromConfig() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	previous := w.entryID
-	if previous != 0 {
-		w.cron.Remove(previous)
-	}
 	id, err := w.cron.AddFunc(sched, func() { w.runOnce(mode, window) })
 	if err != nil {
 		return fmt.Errorf("重置邮件任务失败: %w", err)
 	}
 	w.entryID = id
 	w.sched = sched
+	if previous != 0 && previous != id {
+		w.cron.Remove(previous)
+	}
 	logger.L.Info("邮件任务已重载", zap.String("schedule", sched))
 	return nil
 }

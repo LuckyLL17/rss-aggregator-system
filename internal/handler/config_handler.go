@@ -78,8 +78,16 @@ func (h *ConfigHandler) UpdateSchedule(c *gin.Context) {
 	}
 	if h.scheduler != nil {
 		if err := h.scheduler.ReloadFromConfig(); err != nil {
-			_ = err
-			_ = previousCopy
+			if rbErr := h.cfg.RestoreSchedule(&previousCopy); rbErr != nil {
+				internal(c, "调度更新失败且回滚失败: "+err.Error()+" / "+rbErr.Error())
+				return
+			}
+			if rbErr := h.scheduler.ReloadFromConfig(); rbErr != nil {
+				internal(c, "调度回滚后重建任务失败: "+rbErr.Error())
+				return
+			}
+			unprocessable(c, "调度更新失败，已恢复原配置: "+err.Error())
+			return
 		}
 	}
 	c.JSON(http.StatusOK, cfg)

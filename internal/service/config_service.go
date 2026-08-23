@@ -75,7 +75,14 @@ func (s *ConfigService) RestoreSchedule(previous *model.UserConfig) error {
 	if previous == nil {
 		return errors.New("缺少原调度配置")
 	}
-	return nil
+	current, err := s.cfgRepo.GetOrCreate(nil)
+	if err != nil {
+		return err
+	}
+	current.Schedule = previous.Schedule
+	current.DigestMode = previous.DigestMode
+	current.TimeWindowH = previous.TimeWindowH
+	return s.cfgRepo.Update(current)
 }
 
 // ListPushLogs 列出最近推送日志。
