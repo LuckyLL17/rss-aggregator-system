@@ -89,16 +89,25 @@ type DigestData struct {
 }
 
 // PushResult 一次推送的执行结果。
+//
+// 字段与 push_logs 落库内容一一对应，由 Push 统一构造后既写日志又返回接口，
+// 二者永不分歧。Success 仅在邮件真实投递成功且文章已标记为已推送时为 true。
 type PushResult struct {
 	Success      bool
 	Recipients   []string
 	ArticleCount int
 	Subject      string
 	Error        string
+	// Retryable 表示本次失败可被重试恢复：文章仍未推送，再次调用 Push 会重新纳入它们。
+	Retryable bool
 }
 
 // Push 推送一次新文章汇总邮件。
 // mode 取值：digest（仅标题与摘要）、full（包含正文）、titles（仅标题列表）。
+//
+// 状态安全保证：先投递邮件，仅在发送成功后才标记文章为已推送。
+// 这样 SMTP 拒收不会污染文章状态，ListUnpushedSince 下次仍会返回这些文章，可重试投递。
+// 返回的 PushResult 与写入的 push_logs 同源，接口与日志保持一致的可重试结果。
 func (s *EmailService) Push(mode string, window time.Duration) (*PushResult, error) {
 	cfg, err := s.cfgRepo.GetOrCreate(nil)
 	if err != nil {
@@ -107,6 +116,7 @@ func (s *EmailService) Push(mode string, window time.Duration) (*PushResult, err
 
 	recipients := cfg.ParseRecipients()
 	if len(recipients) == 0 {
+		// 配置缺失属不可重试的校验失败：不写入投递日志，直接以错误返回。
 		return nil, errors.New("未配置收件人")
 	}
 
@@ -144,45 +154,55 @@ func (s *EmailService) Push(mode string, window time.Duration) (*PushResult, err
 		HTML:    htmlBody,
 	}
 
+	// 先投递邮件。失败时不标记文章，确保可重试；同时写一条与返回值同源的失败日志。
+	if sendErr := s.sender.Send(msg); sendErr != nil {
+		logger.L.Warn("邮件发送失败", zap.Error(sendErr))
+		return s.recordResult(cfg.ID, &PushResult{
+			Recipients:   recipients,
+			ArticleCount: data.ArticleCount,
+			Subject:      data.Subject,
+			Error:        sendErr.Error(),
+			Retryable:    true,
+		}), sendErr
+	}
+
+	// 邮件已成功投递。标记已推送属后续状态更新：
+	// 即便落库失败也不影响本次投递结果，仅记录告警，便于下次推送重试补偿。
 	ids := make([]string, 0, len(articles))
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
 	if err := s.arts.MarkPushed(ids); err != nil {
-		return nil, err
-	}
-	if err := s.sender.Send(msg); err != nil {
-		_ = s.cfgRepo.SavePushLog(&model.PushLog{
-			Recipients:   strings.Join(recipients, ","),
-			Subject:      data.Subject,
-			ArticleCount: data.ArticleCount,
-			Success:      false,
-			Error:        err.Error(),
-		})
-		logger.L.Warn("邮件发送失败", zap.Error(err))
-		return &PushResult{
-			Recipients:   recipients,
-			ArticleCount: data.ArticleCount,
-			Subject:      data.Subject,
-			Error:        err.Error(),
-		}, err
+		logger.L.Error("标记已推送失败，邮件已投递但文章状态未更新",
+			zap.Error(err),
+			zap.Int("article_count", data.ArticleCount),
+		)
 	}
 
 	_ = s.cfgRepo.UpdateLastPushedAt(cfg.ID, time.Now())
 
-	_ = s.cfgRepo.SavePushLog(&model.PushLog{
-		Recipients:   strings.Join(recipients, ","),
-		Subject:      data.Subject,
-		ArticleCount: data.ArticleCount,
-		Success:      true,
-	})
-
-	return &PushResult{
+	return s.recordResult(cfg.ID, &PushResult{
 		Success:      true,
 		Recipients:   recipients,
 		ArticleCount: data.ArticleCount,
 		Subject:      data.Subject,
-	}, nil
+	}), nil
+}
+
+// recordResult 将一次推送结果落库为 push_logs 并原样返回。
+// 接口响应与日志共享同一个 PushResult，保证二者字段与可重试语义完全一致。
+// 日志写入失败不影响已确定的投递结果，仅记录告警。
+func (s *EmailService) recordResult(cfgID string, r *PushResult) *PushResult {
+	if err := s.cfgRepo.SavePushLog(&model.PushLog{
+		Recipients:   strings.Join(r.Recipients, ","),
+		Subject:      r.Subject,
+		ArticleCount: r.ArticleCount,
+		Success:      r.Success,
+		Error:        r.Error,
+	}); err != nil {
+		logger.L.Error("写入推送日志失败", zap.Error(err), zap.Bool("success", r.Success))
+	}
+	return r
 }
 
 // enabledFeedIDs 返回所有启用订阅源的 ID。

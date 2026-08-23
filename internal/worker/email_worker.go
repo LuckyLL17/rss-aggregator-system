@@ -97,7 +97,16 @@ func (w *EmailWorker) runOnce(mode string, window time.Duration) {
 	logger.L.Info("邮件推送任务开始执行")
 	result, err := w.email.Push(mode, window)
 	if err != nil {
-		logger.L.Error("邮件推送失败", zap.Error(err))
+		// 发送失败时文章状态未被污染（仍为未推送），下次调度会自动重试投递。
+		if result != nil {
+			logger.L.Error("邮件推送失败，文章保留未推送可重试",
+				zap.Error(err),
+				zap.Int("article_count", result.ArticleCount),
+				zap.Bool("retryable", result.Retryable),
+			)
+		} else {
+			logger.L.Error("邮件推送失败", zap.Error(err))
+		}
 		return
 	}
 	if result.Success && result.ArticleCount == 0 {

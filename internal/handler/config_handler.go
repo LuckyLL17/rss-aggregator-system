@@ -79,6 +79,10 @@ func (h *ConfigHandler) ListPushLogs(c *gin.Context) {
 }
 
 // TriggerPush 手动触发一次推送。
+//
+// 推送结果（成功或可重试的投递失败）均以 200 返回结构化主体，其字段与 push_logs 落库内容一致，
+// 便于前端依据 success / article_count / retryable 重试或提示，而非将失败一律视为 500 服务异常。
+// 仅当 Push 返回空结果（如未配置收件人、无可用订阅源等不可重试的校验错误）时，才回退为 500。
 func (h *ConfigHandler) TriggerPush(c *gin.Context) {
 	cfg, err := h.cfg.Get()
 	if err != nil {
@@ -94,18 +98,18 @@ func (h *ConfigHandler) TriggerPush(c *gin.Context) {
 	}
 
 	result, err := h.email.Push(mode, time.Duration(windowHours)*time.Hour)
-	if err != nil {
-		if result != nil && result.ArticleCount > 0 {
-			c.Header("X-Push-Articles", strconv.Itoa(result.ArticleCount))
-		}
+	if err != nil && result == nil {
+		// 不可重试的校验/配置错误，无结构化结果可返回。
 		internal(c, "推送失败: "+err.Error())
 		return
 	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success":       result.Success,
 		"recipients":    result.Recipients,
 		"article_count": result.ArticleCount,
 		"subject":       result.Subject,
 		"error":         result.Error,
+		"retryable":     result.Retryable,
 	})
 }
