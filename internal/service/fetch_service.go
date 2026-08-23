@@ -46,6 +46,9 @@ func NewFetchService(
 }
 
 // FetchAll 抓取所有启用中的订阅源，返回每个源的处理统计。
+//
+// 结果顺序与 feeds 列表的顺序保持一致，且数量恒等于 len(feeds)，
+// 不会因并发完成顺序不同而错乱或丢失记录。
 func (s *FetchService) FetchAll(ctx context.Context) []FetchSummary {
 	feeds, err := s.feeds.ListEnabled()
 	if err != nil {
@@ -56,9 +59,12 @@ func (s *FetchService) FetchAll(ctx context.Context) []FetchSummary {
 		return nil
 	}
 
+	// 预分配结果切片，每个 goroutine 仅写入与输入下标对应的槽位，
+	// 避免并发 append 共享切片造成的数据竞争与记录丢失。
+	results := make([]FetchSummary, len(feeds))
+
 	sem := make(chan struct{}, s.concurrency)
 	var wg sync.WaitGroup
-	results := make([]FetchSummary, 0, len(feeds))
 
 	for i, f := range feeds {
 		wg.Add(1)
@@ -66,8 +72,8 @@ func (s *FetchService) FetchAll(ctx context.Context) []FetchSummary {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			_ = idx
-			results = append(results, s.fetchOneWithRetry(ctx, feed))
+			// 按输入下标写入独立槽位，无需加锁即可保证顺序与数量稳定。
+			results[idx] = s.fetchOneWithRetry(ctx, feed)
 		}(i, f)
 	}
 	wg.Wait()
