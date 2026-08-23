@@ -1,0 +1,34 @@
+server:
+  host: "0.0.0.0"
+  port: 8080
+
+database:
+  driver: "sqlite"
+  dsn: "data/rss.db"
+  max_idle_conns: 10
+  max_open_conns: 50
+
+fetch:
+  interval: "30m"        # 抓取所有订阅源的间隔
+  timeout: "15s"          # 单次抓取HTTP超时
+  concurrency: 5          # 并发抓取数
+  max_retries: 3          # 抓取失败重试次数
+
+email:
+  smtp_host: "smtp.example.com"
+  smtp_port: 587
+  smtp_username: ""
+  smtp_password: ""
+  from: "rss-aggregator@example.com"
+  use_tls: true
+  default_recipients: []
+  digest_mode: "digest"   # digest | full | titles
+  schedule: "0 8 * * *"    # 每天8点推送
+
+health:
+  interval: "6h"           # 健康检查间隔
+
+log:
+  level: "info"            # debug | info | warn | error
+  encoding: "json"         # json | console
+  output: "data/app.log"
