@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RSS Aggregator 控制台</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif; background:#f5f5f7; color:#1d1d1f; }
+    header { background:#1d1d1f; color:#fff; padding:18px 32px; display:flex; justify-content:space-between; align-items:center; }
+    header h1 { font-size:18px; font-weight:600; }
+    header .meta { font-size:12px; color:#8e8e93; }
+    nav { display:flex; gap:8px; background:#fff; padding:12px 32px; border-bottom:1px solid #e5e5ea; position:sticky; top:0; z-index:10; }
+    nav button { padding:6px 14px; border:none; background:transparent; cursor:pointer; border-radius:6px; font-size:14px; color:#1d1d1f; }
+    nav button.active { background:#0070f3; color:#fff; }
+    main { max-width:960px; margin:24px auto; padding:0 16px; }
+    .card { background:#fff; border-radius:12px; padding:20px; box-shadow:0 2px 8px rgba(0,0,0,.04); margin-bottom:16px; }
+    .card h2 { font-size:15px; margin-bottom:12px; font-weight:600; }
+    .row { display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+    input, select, button { font-family:inherit; font-size:13px; padding:8px 10px; border:1px solid #d2d2d7; border-radius:6px; outline:none; }
+    input:focus, select:focus { border-color:#0070f3; }
+    button.primary { background:#0070f3; color:#fff; border:none; cursor:pointer; }
+    button.primary:hover { background:#0060d0; }
+    button.danger { background:#ff3b30; color:#fff; border:none; cursor:pointer; }
+    button.ghost { background:transparent; border:1px solid #d2d2d7; cursor:pointer; }
+    button.ghost:hover { background:#f5f5f7; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid #e5e5ea; }
+    th { color:#6e6e73; font-weight:500; font-size:12px; }
+    a { color:#0070f3; text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; }
+    .badge.ok { background:#d1f4d6; color:#1b7a3e; }
+    .badge.err { background:#ffdcd2; color:#a33b00; }
+    .badge.mute { background:#ececef; color:#6e6e73; }
+    .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:#1d1d1f; color:#fff; padding:10px 20px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:100; }
+    .toast.show { opacity:1; }
+    .empty { text-align:center; color:#8e8e93; padding:32px; }
+    .loader { text-align:center; padding:16px; color:#8e8e93; font-size:13px; }
+    .small { font-size:12px; color:#8e8e93; }
+    .panel { display:none; }
+    .panel.active { display:block; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    @media (max-width:680px) { .grid2 { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>RSS Aggregator 控制台</h1>
+    <span class="meta" id="health-meta">检查中…</span>
+  </header>
+
+  <nav>
+    <button data-tab="feeds" class="active">订阅源</button>
+    <button data-tab="articles">文章</button>
+    <button data-tab="config">推送配置</button>
+    <button data-tab="logs">推送日志</button>
+  </nav>
+
+  <main>
+    <!-- 订阅源面板 -->
+    <section class="panel active" id="panel-feeds">
+      <div class="card">
+        <h2>添加订阅源</h2>
+        <div class="row">
+          <input id="feed-url" type="url" placeholder="https://example.com/rss.xml" style="flex:1; min-width:240px;">
+          <input id="feed-category" placeholder="分类" style="width:140px;">
+          <input id="feed-tags" placeholder="标签 (逗号分隔)" style="width:200px;">
+          <button class="primary" onclick="addFeed()">添加</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>订阅源列表</h2>
+        <div class="row" style="margin-bottom:12px;">
+          <input id="feed-filter-cat" placeholder="按分类筛选" style="width:160px;">
+          <label class="small"><input type="checkbox" id="feed-only-enabled"> 仅启用</label>
+          <button class="ghost" onclick="loadFeeds()">刷新</button>
+          <button class="primary" onclick="fetchNow()">立即抓取全部</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>标题</th><th>分类</th><th>文章数</th><th>状态</th><th>最近抓取</th><th>操作</th></tr>
+          </thead>
+          <tbody id="feeds-body"><tr><td colspan="6" class="loader">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 文章面板 -->
+    <section class="panel" id="panel-articles">
+      <div class="card">
+        <h2>文章列表</h2>
+        <div class="row" style="margin-bottom:12px;">
+          <input id="art-feed" placeholder="订阅源 ID" style="width:200px;">
+          <input id="art-q" placeholder="关键词" style="width:200px;">
+          <select id="art-read"><option value="">已读状态</option><option value="false">未读</option><option value="true">已读</option></select>
+          <button class="ghost" onclick="loadArticles()">查询</button>
+          <button class="danger" onclick="markAllRead()">全部标记已读</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>标题</th><th>来源</th><th>发布时间</th><th>状态</th><th>操作</th></tr>
+          </thead>
+          <tbody id="articles-body"><tr><td colspan="5" class="loader">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 配置面板 -->
+    <section class="panel" id="panel-config">
+      <div class="grid2">
+        <div class="card">
+          <h2>推送邮箱</h2>
+          <p class="small" style="margin-bottom:8px;">每行一个邮箱地址</p>
+          <textarea id="cfg-recipients" rows="6" style="width:100%; font-family:inherit; font-size:13px; padding:8px;"></textarea>
+          <div style="margin-top:8px;">
+            <button class="primary" onclick="saveEmail()">保存</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>推送调度</h2>
+          <div class="row">
+            <label class="small" style="width:80px;">Cron 表达式</label>
+            <input id="cfg-schedule" style="flex:1;" placeholder="0 8 * * *">
+          </div>
+          <div class="row">
+            <label class="small" style="width:80px;">推送模式</label>
+            <select id="cfg-mode" style="flex:1;">
+              <option value="digest">摘要</option>
+              <option value="full">全文</option>
+              <option value="titles">仅标题</option>
+            </select>
+          </div>
+          <div class="row">
+            <label class="small" style="width:80px;">时间窗口（小时）</label>
+            <input id="cfg-window" type="number" min="1" max="720" value="24" style="flex:1;">
+          </div>
+          <div style="margin-top:8px;">
+            <button class="primary" onclick="saveSchedule()">保存</button>
+            <button class="ghost" onclick="triggerPush()">立即推送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 日志面板 -->
+    <section class="panel" id="panel-logs">
+      <div class="card">
+        <h2>推送日志</h2>
+        <table>
+          <thead>
+            <tr><th>时间</th><th>主题</th><th>文章数</th><th>收件人</th><th>结果</th></tr>
+          </thead>
+          <tbody id="logs-body"><tr><td colspan="5" class="loader">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const API = '/api/v1';
+    const $ = (id) => document.getElementById(id);
+
+    // ---- 通用工具 ----
+    async function apiCall(path, opts = {}) {
+      const res = await fetch(API + path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...opts,
+      });
+      if (!res.ok && res.status !== 201 && res.status !== 204) {
+        const txt = await res.text();
+        throw new Error(`HTTP ${res.status}: ${txt}`);
+      }
+      if (res.status === 204) return null;
+      return res.json();
+    }
+
+    function toast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2000);
+    }
+
+    function fmtTime(s) {
+      if (!s) return '-';
+      const d = new Date(s);
+      if (isNaN(d)) return '-';
+      return d.toLocaleString('zh-CN', { hour12: false });
+    }
+
+    // ---- 标签切换 ----
+    document.querySelectorAll('nav button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        $('panel-' + btn.dataset.tab).classList.add('active');
+        const tab = btn.dataset.tab;
+        if (tab === 'feeds') loadFeeds();
+        if (tab === 'articles') loadArticles();
+        if (tab === 'config') loadConfig();
+        if (tab === 'logs') loadLogs();
+      });
+    });
+
+    // ---- 健康检查 ----
+    async function checkHealth() {
+      try {
+        const r = await fetch('/healthz');
+        if (r.ok) $('health-meta').textContent = '服务正常';
+        else $('health-meta').textContent = '状态异常';
+      } catch {
+        $('health-meta').textContent = '无法连接';
+      }
+    }
+
+    // ---- 订阅源 ----
+    async function loadFeeds() {
+      const cat = $('feed-filter-cat').value.trim();
+      const enabled = $('feed-only-enabled').checked ? 'true' : '';
+      const qs = new URLSearchParams({ page: 1, page_size: 100 });
+      if (cat) qs.set('category', cat);
+      if (enabled) qs.set('enabled', 'true');
+      try {
+        const data = await apiCall('/feeds?' + qs.toString());
+        const tbody = $('feeds-body');
+        if (!data.items || data.items.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无订阅源</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.items.map(f => `
+          <tr>
+            <td><a href="${f.url}" target="_blank" title="${f.url}">${escapeHtml(f.title || f.url)}</a></td>
+            <td>${escapeHtml(f.category || '-')}</td>
+            <td>${f.article_count || 0}</td>
+            <td>${statusBadge(f)}</td>
+            <td class="small">${fmtTime(f.fetched_at)}</td>
+            <td>
+              <button class="ghost" onclick="toggleFeed('${f.id}', ${!f.enabled})">${f.enabled ? '禁用' : '启用'}</button>
+              <button class="ghost" onclick="fetchOne('${f.id}')">抓取</button>
+              <button class="ghost" onclick="checkHealth('${f.id}')">健康</button>
+              <button class="danger" onclick="delFeed('${f.id}')">删除</button>
+            </td>
+          </tr>`).join('');
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function statusBadge(f) {
+      if (!f.enabled) return '<span class="badge mute">已禁用</span>';
+      if (!f.healthy) return '<span class="badge err">异常</span>';
+      return '<span class="badge ok">正常</span>';
+    }
+
+    async function addFeed() {
+      const url = $('feed-url').value.trim();
+      if (!url) return toast('请输入 URL');
+      try {
+        await apiCall('/feeds', {
+          method: 'POST',
+          body: JSON.stringify({
+            url,
+            category: $('feed-category').value.trim(),
+            tags: $('feed-tags').value.split(',').map(s => s.trim()).filter(Boolean),
+          }),
+        });
+        $('feed-url').value = '';
+        $('feed-category').value = '';
+        $('feed-tags').value = '';
+        toast('已添加');
+        loadFeeds();
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    async function delFeed(id) {
+      if (!confirm('确认删除该订阅源？')) return;
+      try {
+        await apiCall('/feeds/' + id, { method: 'DELETE' });
+        toast('已删除');
+        loadFeeds();
+      } catch (e) { toast(e.message); }
+    }
+
+    async function toggleFeed(id, enabled) {
+      try {
+        await apiCall('/feeds/' + id + '/enabled', {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled }),
+        });
+        loadFeeds();
+      } catch (e) { toast(e.message); }
+    }
+
+    async function fetchNow() {
+      try {
+        toast('已触发抓取，请稍候刷新');
+        await apiCall('/feeds/fetch-now', { method: 'POST', body: '{}' });
+        setTimeout(loadFeeds, 3000);
+      } catch (e) { toast(e.message); }
+    }
+
+    async function fetchOne(id) {
+      try {
+        await apiCall('/feeds/fetch-now', {
+          method: 'POST',
+          body: JSON.stringify({ feed_id: id }),
+        });
+        toast('已触发');
+        setTimeout(loadFeeds, 2000);
+      } catch (e) { toast(e.message); }
+    }
+
+    async function checkHealth(id) {
+      try {
+        const r = await apiCall('/feeds/' + id + '/health');
+        toast(r.healthy ? '健康' : '异常: ' + (r.message || ''));
+        loadFeeds();
+      } catch (e) { toast(e.message); }
+    }
+
+    // ---- 文章 ----
+    async function loadArticles() {
+      const qs = new URLSearchParams({ page: 1, page_size: 50 });
+      const feed = $('art-feed').value.trim();
+      const q = $('art-q').value.trim();
+      const read = $('art-read').value;
+      if (feed) qs.set('feed_id', feed);
+      if (q) qs.set('q', q);
+      if (read) qs.set('read', read);
+      try {
+        const data = await apiCall('/articles?' + qs.toString());
+        const tbody = $('articles-body');
+        if (!data.items || data.items.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无文章</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.items.map(a => `
+          <tr>
+            <td><a href="${a.link}" target="_blank">${escapeHtml(a.title)}</a></td>
+            <td class="small">${escapeHtml(a.feed_title || '-')}</td>
+            <td class="small">${fmtTime(a.published_at)}</td>
+            <td>${a.read ? '<span class="badge mute">已读</span>' : '<span class="badge ok">未读</span>'}</td>
+            <td>${a.read ? '' : `<button class="ghost" onclick="markRead('${a.id}')">标已读</button>`}</td>
+          </tr>`).join('');
+      } catch (e) { toast(e.message); }
+    }
+
+    async function markRead(id) {
+      try {
+        await apiCall('/articles/' + id + '/read', { method: 'PUT' });
+        loadArticles();
+      } catch (e) { toast(e.message); }
+    }
+
+    async function markAllRead() {
+      const feed = $('art-feed').value.trim();
+      try {
+        await apiCall('/articles/read-all', { method: 'PUT', body: JSON.stringify({ feed_id: feed }) });
+        toast('已全部标记为已读');
+        loadArticles();
+      } catch (e) { toast(e.message); }
+    }
+
+    // ---- 配置 ----
+    async function loadConfig() {
+      try {
+        const cfg = await apiCall('/config');
+        $('cfg-recipients').value = (cfg.recipients || '').split(',').filter(Boolean).join('\n');
+        $('cfg-schedule').value = cfg.schedule || '';
+        $('cfg-mode').value = cfg.digest_mode || 'digest';
+        $('cfg-window').value = cfg.time_window_hours || 24;
+      } catch (e) { toast(e.message); }
+    }
+
+    async function saveEmail() {
+      const addrs = $('cfg-recipients').value.split('\n').map(s => s.trim()).filter(Boolean);
+      try {
+        await apiCall('/config/email', { method: 'PUT', body: JSON.stringify({ recipients: addrs }) });
+        toast('已保存');
+      } catch (e) { toast(e.message); }
+    }
+
+    async function saveSchedule() {
+      try {
+        await apiCall('/config/schedule', {
+          method: 'PUT',
+          body: JSON.stringify({
+            schedule: $('cfg-schedule').value.trim(),
+            digest_mode: $('cfg-mode').value,
+            time_window_hours: parseInt($('cfg-window').value, 10) || 24,
+          }),
+        });
+        toast('已保存');
+      } catch (e) { toast(e.message); }
+    }
+
+    async function triggerPush() {
+      try {
+        const r = await apiCall('/config/push-now', { method: 'POST' });
+        toast(`已推送 ${r.article_count || 0} 篇文章`);
+      } catch (e) { toast(e.message); }
+    }
+
+    // ---- 推送日志 ----
+    async function loadLogs() {
+      try {
+        const data = await apiCall('/config/push-logs?limit=50');
+        const tbody = $('logs-body');
+        const items = data.items || [];
+        if (items.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无日志</td></tr>';
+          return;
+        }
+        tbody.innerHTML = items.map(l => `
+          <tr>
+            <td class="small">${fmtTime(l.pushed_at)}</td>
+            <td>${escapeHtml(l.subject || '-')}</td>
+            <td>${l.article_count || 0}</td>
+            <td class="small">${escapeHtml(l.recipients || '-')}</td>
+            <td>${l.success ? '<span class="badge ok">成功</span>' : '<span class="badge err">失败</span>'}</td>
+          </tr>`).join('');
+      } catch (e) { toast(e.message); }
+    }
+
+    // ---- 工具 ----
+    function escapeHtml(s) {
+      if (s == null) return '';
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // ---- 启动 ----
+    checkHealth();
+    loadFeeds();
+    setInterval(checkHealth, 60000);
+  </script>
+</body>
+</html>
