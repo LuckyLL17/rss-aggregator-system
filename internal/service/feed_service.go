@@ -139,30 +139,36 @@ type HealthStatus struct {
 }
 
 // CheckHealth 执行单次健康检查并写入历史。
+// 探活结果、持久化的 final_url 与 HTTP 响应中的 final_url 三者基于同一来源，
+// 确保源发生跳转时管理页面可据此判断迁移。
 func (s *FeedService) CheckHealth(ctx context.Context, id string) (*HealthStatus, error) {
 	f, err := s.feeds.FindByID(id)
 	if err != nil {
 		return nil, err
 	}
 
-	finalURL, status, err := s.fetcher.HealthCheck(ctx, f.URL)
-	healthy := err == nil && status < 400
+	// probedFinalURL 为跟随跳转后的真实最终地址，无跳转时等于原 URL。
+	probedFinalURL, status, probeErr := s.fetcher.HealthCheck(ctx, f.URL)
+	healthy := probeErr == nil && status > 0 && status < 400
 	msg := ""
-	if err != nil {
-		msg = err.Error()
+	if probeErr != nil {
+		msg = probeErr.Error()
 	}
 
-	changed := finalURL != "" && finalURL != f.URL
+	// 单一事实来源：探活返回的最终地址优先；探活异常且回退到已记录的 final_url，
+	// 再回退到原 URL，确保持久化与响应始终有可展示的地址。
+	finalURL := probedFinalURL
 	if finalURL == "" {
 		finalURL = f.FinalURL
-		if finalURL == "" {
-			finalURL = f.URL
-		}
 	}
-	if err != nil {
-		changed = false
+	if finalURL == "" {
+		finalURL = f.URL
 	}
+	// changed 严格基于真实探活地址：仅在探活成功取得跳转后的地址且与原 URL 不同时为真，
+	// 避免探活失败时因回退地址与原 URL 不同而误报迁移。
+	changed := probedFinalURL != "" && probedFinalURL != f.URL
 
+	// 持久化统一写入 finalURL，使后续 GET /feeds/:id 与 health 接口看到同一地址。
 	if err := s.feeds.UpdateFetchedAt(id, finalURL, healthy, msg); err != nil {
 		return nil, err
 	}

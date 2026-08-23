@@ -87,6 +87,10 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Result, error) {
 }
 
 // HealthCheck 仅检查 URL 可达性与状态码，不解析内容。返回最终 URL 与状态码。
+// 最终 URL 反映跟随 HTTP 跳转后的真实地址，使探活结果、持久化状态与
+// HTTP 响应中的 final_url 保持一致，便于上游检测源迁移。
+// HEAD 请求可能被部分站点拒绝（405 Method Not Allowed / 501 Not Implemented），
+// 或在传输层失败，此时回退到 GET 重试，避免误判源为不可达。
 func (f *Fetcher) HealthCheck(ctx context.Context, rawURL string) (finalURL string, status int, err error) {
 	if err = validateURL(rawURL); err != nil {
 		return "", 0, err
@@ -95,7 +99,22 @@ func (f *Fetcher) HealthCheck(ctx context.Context, rawURL string) (finalURL stri
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
+	if finalURL, status, err = f.healthCheckOnce(ctx, http.MethodHead, rawURL); err == nil && !headRejected(status) {
+		return finalURL, status, nil
+	}
+	// HEAD 被拒绝（405/501）或传输失败时回退 GET
+	return f.healthCheckGet(ctx, rawURL)
+}
+
+// headRejected 判断 HEAD 响应状态码是否表明服务器不支持该方法。
+func headRejected(status int) bool {
+	return status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented
+}
+
+// healthCheckOnce 以指定方法发起一次探活，返回跟随跳转后的最终 URL 与状态码。
+// 无论状态码如何，只要请求成功完成即返回；状态码语义由调用方判断。
+func (f *Fetcher) healthCheckOnce(ctx context.Context, method, rawURL string) (string, int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return "", 0, err
 	}
@@ -103,27 +122,21 @@ func (f *Fetcher) HealthCheck(ctx context.Context, rawURL string) (finalURL stri
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		// 部分站点不支持 HEAD，回退 GET
-		return f.healthCheckGet(ctx, rawURL)
+		return "", 0, err
 	}
-	defer resp.Body.Close()
+	// 排空并关闭响应体，确保连接可复用，避免重定向响应体残留阻塞。
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		resp.Body.Close()
+	}()
 
-	return rawURL, resp.StatusCode, nil
+	// resp.Request.URL 是跟随重定向后最终请求的 URL；
+	// 无跳转时与 rawURL 相同。统一以此为准，避免 HEAD 与 GET 行为不一致。
+	return resp.Request.URL.String(), resp.StatusCode, nil
 }
 
 func (f *Fetcher) healthCheckGet(ctx context.Context, rawURL string) (string, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", 0, err
-	}
-	req.Header.Set("User-Agent", "rss-aggregator/1.0")
-
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return "", 0, err
-	}
-	defer resp.Body.Close()
-	return resp.Request.URL.String(), resp.StatusCode, nil
+	return f.healthCheckOnce(ctx, http.MethodGet, rawURL)
 }
 
 func validateURL(rawURL string) error {

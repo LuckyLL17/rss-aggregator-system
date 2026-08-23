@@ -33,6 +33,7 @@
     .badge.ok { background:#d1f4d6; color:#1b7a3e; }
     .badge.err { background:#ffdcd2; color:#a33b00; }
     .badge.mute { background:#ececef; color:#6e6e73; }
+    .badge.warn { background:#fff3cd; color:#8a6d00; }
     .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:#1d1d1f; color:#fff; padding:10px 20px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:100; }
     .toast.show { opacity:1; }
     .empty { text-align:center; color:#8e8e93; padding:32px; }
@@ -251,9 +252,16 @@
     }
 
     function statusBadge(f) {
-      if (!f.enabled) return '<span class="badge mute">已禁用</span>';
-      if (!f.healthy) return '<span class="badge err">异常</span>';
-      return '<span class="badge ok">正常</span>';
+      let out;
+      if (!f.enabled) out = '<span class="badge mute">已禁用</span>';
+      else if (!f.healthy) out = '<span class="badge err">异常</span>';
+      else out = '<span class="badge ok">正常</span>';
+      // 订阅源发生跳转（final_url 与原 url 不同）时追加迁移标记，
+      // 便于管理页面判断源是否迁移。
+      if (f.final_url && f.url && f.final_url !== f.url) {
+        out += ` <span class="badge warn" title="已迁移至: ${escapeHtml(f.final_url)}">已迁移</span>`;
+      }
+      return out;
     }
 
     async function addFeed() {
@@ -319,7 +327,13 @@
     async function checkHealth(id) {
       try {
         const r = await apiCall('/feeds/' + id + '/health');
-        toast(r.healthy ? '健康' : '异常: ' + (r.message || ''));
+        // 健康检查响应中的 url_changed 与 final_url 来自与持久化同一来源，
+        // 据此提示源是否迁移及迁移后的最终地址。
+        if (r.healthy) {
+          toast(r.url_changed ? `已迁移至: ${r.final_url}` : '健康');
+        } else {
+          toast('异常: ' + (r.message || (r.final_url ? '最终地址 ' + r.final_url : '')));
+        }
         loadFeeds();
       } catch (e) { toast(e.message); }
     }
